@@ -5,14 +5,15 @@ public class Config {
     public int addSubStations = 3;
     public int mulDivStations = 2;
     public int integerStations = 2;
+    public int branchStations = 1;
     public int loadBuffers = 3;
     public int storeBuffers = 3;
 
     // Instruction latencies (in cycles)
     public int addLatency = 2;
     public int subLatency = 2;
-    public int mulLatency = 10;
-    public int divLatency = 40;
+    public int mulLatency = 3;
+    public int divLatency = 4;
     public int loadLatency = 2;
     public int storeLatency = 2;
     public int intAddLatency = 1;
@@ -21,9 +22,9 @@ public class Config {
 
     // Cache configuration
     public int cacheSize = 256; // in bytes
-    public int blockSize = 16; // in bytes
+    public int blockSize = 4; // in bytes
     public int cacheHitLatency = 1;
-    public int cacheMissPenalty = 50;
+    public int cacheMissPenalty = 3;
 
     // Register file configuration
     public int numIntegerRegisters = 32;
@@ -42,11 +43,41 @@ public class Config {
     public Config() {
     }
 
+    /**
+     * Get the size of each register in bytes (equals cache block size)
+     * This ensures each cache block stores exactly one register value
+     */
+    public int getRegisterSizeInBytes() {
+        return blockSize;
+    }
+
+    /**
+     * Get total integer register file size in bytes
+     */
+    public int getIntegerRegisterFileSizeInBytes() {
+        return numIntegerRegisters * blockSize;
+    }
+
+    /**
+     * Get total float register file size in bytes
+     */
+    public int getFloatRegisterFileSizeInBytes() {
+        return numFloatRegisters * blockSize;
+    }
+
+    /**
+     * Get total register file size in bytes (integer + float)
+     */
+    public int getTotalRegisterFileSizeInBytes() {
+        return getIntegerRegisterFileSizeInBytes() + getFloatRegisterFileSizeInBytes();
+    }
+
     public Config copy() {
         Config c = new Config();
         c.addSubStations = this.addSubStations;
         c.mulDivStations = this.mulDivStations;
         c.integerStations = this.integerStations;
+    c.branchStations = this.branchStations;
         c.loadBuffers = this.loadBuffers;
         c.storeBuffers = this.storeBuffers;
 

@@ -1,19 +1,37 @@
 package com.tomasulo;
 
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
 import javafx.application.Application;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
-import javafx.scene.control.*;
+import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuBar;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.Separator;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.cell.PropertyValueFactory;
-import javafx.scene.layout.*;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
+import javafx.stage.Modality;
 import javafx.stage.Stage;
-
-import java.io.File;
-import java.util.*;
 
 public class TomasuloSimulator extends Application {
 
@@ -24,11 +42,14 @@ public class TomasuloSimulator extends Application {
     private TextArea codeArea;
     private TextArea logArea;
     private Label cycleLabel;
+    private Label pcLabel;
+    private Label currentInstructionLabel;
 
     // Tables
     private TableView<RSTableRow> addSubTable;
     private TableView<RSTableRow> mulDivTable;
     private TableView<RSTableRow> intTable;
+    private TableView<RSTableRow> branchTable;
     private TableView<LSBufferTableRow> loadTable;
     private TableView<LSBufferTableRow> storeTable;
     private TableView<RegisterTableRow> intRegTable;
@@ -115,7 +136,7 @@ public class TomasuloSimulator extends Application {
         bottomSection.getChildren().addAll(logLabel, logArea);
         root.setBottom(bottomSection);
 
-        Scene scene = new Scene(root, 1400, 900);
+        Scene scene = new Scene(root, 1000, 700);
         primaryStage.setScene(scene);
         primaryStage.show();
     }
@@ -141,6 +162,9 @@ public class TomasuloSimulator extends Application {
         MenuItem cacheItem = new MenuItem("Configure Cache...");
         cacheItem.setOnAction(e -> showCacheDialog());
 
+        // MenuItem memoryInitItem = new MenuItem("Initialize Memory...");
+        // memoryInitItem.setOnAction(e -> showMemoryInitDialog());
+
         MenuItem stationItem = new MenuItem("Set Station Sizes...");
         stationItem.setOnAction(e -> showStationDialog());
 
@@ -148,6 +172,7 @@ public class TomasuloSimulator extends Application {
         registerItem.setOnAction(e -> showRegisterDialog());
 
         configMenu.getItems().addAll(latencyItem, cacheItem, stationItem, registerItem);
+        // configMenu.getItems().addAll(new SeparatorMenuItem(), memoryInitItem);
 
         // Samples Menu
         Menu samplesMenu = new Menu("Sample Programs");
@@ -160,7 +185,17 @@ public class TomasuloSimulator extends Application {
         MenuItem sample3 = new MenuItem("Hazards Example");
         sample3.setOnAction(e -> codeArea.setText(InstructionParser.getSampleProgram3()));
 
-        samplesMenu.getItems().addAll(sample1, sample2, sample3);
+        MenuItem sample4 = new MenuItem("New Instructions Demo (ADD.S, MUL.S, etc.)");
+        sample4.setOnAction(e -> codeArea.setText(InstructionParser.getSampleProgram4()));
+
+        MenuItem sample5 = new MenuItem("Cache Behavior Test");
+        sample5.setOnAction(e -> loadSampleFile("sample5_cache_test.asm"));
+
+        MenuItem sample6 = new MenuItem("Cache Simple Demo");
+        sample6.setOnAction(e -> loadSampleFile("sample6_cache_simple.asm"));
+
+        samplesMenu.getItems().addAll(sample1, sample2, sample3, sample4,
+                new SeparatorMenuItem(), sample5, sample6);
 
         // Help Menu
         Menu helpMenu = new Menu("Help");
@@ -181,8 +216,14 @@ public class TomasuloSimulator extends Application {
         panel.setAlignment(Pos.CENTER_LEFT);
         panel.setPadding(new Insets(10));
 
-        cycleLabel = new Label("Cycle: 0");
+        cycleLabel = new Label("Cycle: 1");
         cycleLabel.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+
+        pcLabel = new Label("PC: 0");
+        pcLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+
+        currentInstructionLabel = new Label("Next: ");
+        currentInstructionLabel.setStyle("-fx-font-size: 14px;");
 
         loadButton = new Button("Load Program");
         loadButton.setOnAction(e -> loadProgram());
@@ -199,7 +240,7 @@ public class TomasuloSimulator extends Application {
         resetButton.setOnAction(e -> resetSimulation());
         resetButton.setDisable(true);
 
-        panel.getChildren().addAll(cycleLabel, new Separator(),
+        panel.getChildren().addAll(cycleLabel, pcLabel, currentInstructionLabel, new Separator(),
                 loadButton, stepButton, runButton, resetButton);
 
         return panel;
@@ -224,9 +265,15 @@ public class TomasuloSimulator extends Application {
         intLabel.setStyle("-fx-font-weight: bold;");
         intTable = createRSTable();
 
+        // Branch Stations
+        Label branchLabel = new Label("Branch Reservation Stations:");
+        branchLabel.setStyle("-fx-font-weight: bold;");
+        branchTable = createRSTable();
+
         box.getChildren().addAll(addSubLabel, addSubTable,
                 mulDivLabel, mulDivTable,
-                intLabel, intTable);
+                intLabel, intTable,
+                branchLabel, branchTable);
 
         return box;
     }
@@ -278,18 +325,43 @@ public class TomasuloSimulator extends Application {
 
         Label loadLabel = new Label("Load Buffers:");
         loadLabel.setStyle("-fx-font-weight: bold;");
-        loadTable = createLSTable();
+        loadTable = createLoadTable();
 
         Label storeLabel = new Label("Store Buffers:");
         storeLabel.setStyle("-fx-font-weight: bold;");
-        storeTable = createLSTable();
+        storeTable = createStoreTable();
 
         box.getChildren().addAll(loadLabel, loadTable, storeLabel, storeTable);
 
         return box;
     }
 
-    private TableView<LSBufferTableRow> createLSTable() {
+    private TableView<LSBufferTableRow> createLoadTable() {
+        TableView<LSBufferTableRow> table = new TableView<>();
+
+        TableColumn<LSBufferTableRow, String> nameCol = new TableColumn<>("Name");
+        nameCol.setCellValueFactory(new PropertyValueFactory<>("name"));
+        nameCol.setPrefWidth(80);
+
+        TableColumn<LSBufferTableRow, String> busyCol = new TableColumn<>("Busy");
+        busyCol.setCellValueFactory(new PropertyValueFactory<>("busy"));
+        busyCol.setPrefWidth(60);
+
+        TableColumn<LSBufferTableRow, String> addressCol = new TableColumn<>("Address");
+        addressCol.setCellValueFactory(new PropertyValueFactory<>("address"));
+        addressCol.setPrefWidth(100);
+
+        TableColumn<LSBufferTableRow, String> cyclesCol = new TableColumn<>("Remaining");
+        cyclesCol.setCellValueFactory(new PropertyValueFactory<>("remaining"));
+        cyclesCol.setPrefWidth(80);
+
+        table.getColumns().addAll(nameCol, busyCol, addressCol, cyclesCol);
+        table.setMaxHeight(200);
+
+        return table;
+    }
+
+    private TableView<LSBufferTableRow> createStoreTable() {
         TableView<LSBufferTableRow> table = new TableView<>();
 
         TableColumn<LSBufferTableRow, String> nameCol = new TableColumn<>("Name");
@@ -369,9 +441,29 @@ public class TomasuloSimulator extends Application {
 
         instructionTable = new TableView<>();
 
+        // Style separator rows (iteration headers)
+        instructionTable.setRowFactory(tv -> new javafx.scene.control.TableRow<InstructionTableRow>() {
+            @Override
+            protected void updateItem(InstructionTableRow item, boolean empty) {
+                super.updateItem(item, empty);
+                if (item == null || empty) {
+                    setStyle("");
+                } else if (item.isSeparator()) {
+                    // make separator visually distinct
+                    setStyle("-fx-background-color: -fx-accent; -fx-font-weight: bold; -fx-text-fill: white;");
+                } else {
+                    setStyle("");
+                }
+            }
+        });
+
         TableColumn<InstructionTableRow, String> instCol = new TableColumn<>("Instruction");
         instCol.setCellValueFactory(new PropertyValueFactory<>("instruction"));
         instCol.setPrefWidth(250);
+
+        TableColumn<InstructionTableRow, String> iterCol = new TableColumn<>("Iter");
+        iterCol.setCellValueFactory(new PropertyValueFactory<>("iteration"));
+        iterCol.setPrefWidth(60);
 
         TableColumn<InstructionTableRow, String> issueCol = new TableColumn<>("Issue");
         issueCol.setCellValueFactory(new PropertyValueFactory<>("issue"));
@@ -389,7 +481,7 @@ public class TomasuloSimulator extends Application {
         writeCol.setCellValueFactory(new PropertyValueFactory<>("write"));
         writeCol.setPrefWidth(80);
 
-        instructionTable.getColumns().addAll(instCol, issueCol, execStartCol, execEndCol, writeCol);
+        instructionTable.getColumns().addAll(iterCol, instCol, issueCol, execStartCol, execEndCol, writeCol);
 
         box.getChildren().addAll(label, instructionTable);
 
@@ -407,13 +499,25 @@ public class TomasuloSimulator extends Application {
 
         TableColumn<CacheTableRow, String> indexCol = new TableColumn<>("Index");
         indexCol.setCellValueFactory(new PropertyValueFactory<>("index"));
-        indexCol.setPrefWidth(100);
+        indexCol.setPrefWidth(60);
 
-        TableColumn<CacheTableRow, String> statusCol = new TableColumn<>("Status");
-        statusCol.setCellValueFactory(new PropertyValueFactory<>("status"));
-        statusCol.setPrefWidth(300);
+        TableColumn<CacheTableRow, String> validCol = new TableColumn<>("Valid");
+        validCol.setCellValueFactory(new PropertyValueFactory<>("valid"));
+        validCol.setPrefWidth(60);
 
-        cacheTable.getColumns().addAll(indexCol, statusCol);
+        TableColumn<CacheTableRow, String> tagCol = new TableColumn<>("Tag");
+        tagCol.setCellValueFactory(new PropertyValueFactory<>("tag"));
+        tagCol.setPrefWidth(80);
+
+        TableColumn<CacheTableRow, String> addressCol = new TableColumn<>("Block Addr");
+        addressCol.setCellValueFactory(new PropertyValueFactory<>("address"));
+        addressCol.setPrefWidth(100);
+
+        TableColumn<CacheTableRow, String> dataCol = new TableColumn<>("Block Data");
+        dataCol.setCellValueFactory(new PropertyValueFactory<>("data"));
+        dataCol.setPrefWidth(300);
+
+        cacheTable.getColumns().addAll(indexCol, validCol, tagCol, addressCol, dataCol);
 
         TextArea cacheLogArea = new TextArea();
         cacheLogArea.setEditable(false);
@@ -435,8 +539,26 @@ public class TomasuloSimulator extends Application {
                 return;
             }
 
+            // Save current register values before creating new engine
+            Map<String, Double> savedIntRegs = null;
+            Map<String, Double> savedFloatRegs = null;
+            if (engine != null && engine.getRegisterFile() != null) {
+                savedIntRegs = engine.getRegisterFile().getIntegerRegisters();
+                savedFloatRegs = engine.getRegisterFile().getFloatRegisters();
+            }
+
             engine = new ExecutionEngine(config);
             engine.loadProgram(instructions);
+
+            // Restore register values after creating new engine
+            if (savedIntRegs != null && savedFloatRegs != null) {
+                for (Map.Entry<String, Double> entry : savedIntRegs.entrySet()) {
+                    engine.getRegisterFile().setValue(entry.getKey(), entry.getValue());
+                }
+                for (Map.Entry<String, Double> entry : savedFloatRegs.entrySet()) {
+                    engine.getRegisterFile().setValue(entry.getKey(), entry.getValue());
+                }
+            }
 
             updateAllViews();
 
@@ -474,6 +596,30 @@ public class TomasuloSimulator extends Application {
         }
     }
 
+    private void loadSampleFile(String filename) {
+        try {
+            // Try to load from samples directory
+            File sampleFile = new File("samples/" + filename);
+            if (!sampleFile.exists()) {
+                // Try relative to current directory
+                sampleFile = new File(filename);
+            }
+
+            if (sampleFile.exists()) {
+                List<Instruction> instructions = InstructionParser.parseFile(sampleFile);
+                StringBuilder sb = new StringBuilder();
+                for (Instruction inst : instructions) {
+                    sb.append(inst.getOriginalInstruction()).append("\n");
+                }
+                codeArea.setText(sb.toString());
+            } else {
+                showAlert("File Not Found", "Sample file not found: " + filename);
+            }
+        } catch (Exception e) {
+            showAlert("Load Error", "Error loading sample file:\n" + e.getMessage());
+        }
+    }
+
     private void executeStep() {
         boolean hasMore = engine.executeCycle();
         updateAllViews();
@@ -490,6 +636,7 @@ public class TomasuloSimulator extends Application {
             stepButton.setDisable(true);
             runButton.setDisable(true);
             logArea.appendText("\n=== Simulation Complete ===\n");
+            engine.getMemory().printMemory();
         }
     }
 
@@ -511,6 +658,8 @@ public class TomasuloSimulator extends Application {
             logArea.appendText(logLine + "\n");
         }
 
+        engine.getMemory().printMemory();
+
         stepButton.setDisable(true);
         runButton.setDisable(true);
     }
@@ -518,8 +667,7 @@ public class TomasuloSimulator extends Application {
     private void resetSimulation() {
         engine.reset();
         updateAllViews();
-
-        cycleLabel.setText("Cycle: 0");
+        cycleLabel.setText("Cycle: 1");
         logArea.clear();
 
         stepButton.setDisable(true);
@@ -533,6 +681,19 @@ public class TomasuloSimulator extends Application {
         updateRegisterTables();
         updateInstructionTable();
         updateCacheTable();
+        updatePcAndCurrentInstruction();
+    }
+
+    private void updatePcAndCurrentInstruction() {
+        int pc = engine.getInstructionQueue().getPc();
+        pcLabel.setText(String.format("PC: 0x%X (%d)", pc, pc));
+
+        Instruction currentInst = engine.getInstructionQueue().peek();
+        if (currentInst != null) {
+            currentInstructionLabel.setText("Next: " + currentInst.toString());
+        } else {
+            currentInstructionLabel.setText("Next: (none - end of program)");
+        }
     }
 
     private void updateReservationStationTables() {
@@ -556,6 +717,13 @@ public class TomasuloSimulator extends Application {
             intData.add(new RSTableRow(rs));
         }
         intTable.setItems(intData);
+
+        // Update Branch table
+        ObservableList<RSTableRow> brData = FXCollections.observableArrayList();
+        for (ReservationStation rs : engine.getBranchStations()) {
+            brData.add(new RSTableRow(rs));
+        }
+        branchTable.setItems(brData);
     }
 
     private void updateLoadStoreBufferTables() {
@@ -611,8 +779,24 @@ public class TomasuloSimulator extends Application {
     private void updateInstructionTable() {
         ObservableList<InstructionTableRow> data = FXCollections.observableArrayList();
 
-        for (Instruction inst : engine.getInstructionQueue().getAllInstructions()) {
-            data.add(new InstructionTableRow(inst));
+        // Prefer showing issued instruction instances (history). If none issued yet,
+        // show the upcoming program window.
+        List<Instruction> issued = engine.getInstructionQueue().getIssuedInstructions();
+        if (issued != null && !issued.isEmpty()) {
+            // Insert a separator/header row when the iteration number changes
+            int lastIter = -1;
+            for (Instruction inst : issued) {
+                int iter = inst.getIteration();
+                if (iter != lastIter) {
+                    data.add(new InstructionTableRow("--- Iteration " + iter + " ---"));
+                    lastIter = iter;
+                }
+                data.add(new InstructionTableRow(inst));
+            }
+        } else {
+            for (Instruction inst : engine.getInstructionQueue().getQueueSnapshot()) {
+                data.add(new InstructionTableRow(inst));
+            }
         }
 
         instructionTable.setItems(data);
@@ -621,12 +805,17 @@ public class TomasuloSimulator extends Application {
     private void updateCacheTable() {
         ObservableList<CacheTableRow> data = FXCollections.observableArrayList();
 
-        Map<Integer, String> cacheSnapshot = engine.getCache().getCacheSnapshot();
+        Map<Integer, com.tomasulo.Cache.CacheBlockInfo> cacheSnapshot = engine.getCache().getDetailedSnapshot();
         List<Integer> indices = new ArrayList<>(cacheSnapshot.keySet());
         Collections.sort(indices);
 
         for (Integer index : indices) {
-            data.add(new CacheTableRow(index, cacheSnapshot.get(index)));
+            com.tomasulo.Cache.CacheBlockInfo info = cacheSnapshot.get(index);
+            String valid = info.valid ? "Yes" : "No";
+            String tag = info.valid ? String.valueOf(info.tag) : "";
+            String blockAddr = info.getBlockAddress();
+            String dataValue = info.getDataValue();
+            data.add(new CacheTableRow(index, valid, tag, blockAddr, dataValue));
         }
 
         cacheTable.setItems(data);
@@ -654,14 +843,89 @@ public class TomasuloSimulator extends Application {
         updateRegisterTables();
     }
 
+    private void showMemoryInitDialog() {
+        Stage dialog = new Stage();
+        dialog.initModality(Modality.APPLICATION_MODAL);
+        dialog.setTitle("Initialize Memory");
+
+        VBox box = new VBox(10);
+        box.setPadding(new Insets(10));
+
+        Label info = new Label(
+                "Enter address:value pairs (one per line).\nAddress may be decimal or hex (0x...). Example:\n0x100: 3.14\n256: 42");
+        TextArea ta = new TextArea();
+        ta.setPrefRowCount(10);
+        // Provide a small sample
+        ta.setText("0x100: 1.23\n0x110: 4.56\n256: 42\n260: 100.5");
+
+        HBox buttons = new HBox(10);
+        buttons.setAlignment(Pos.CENTER_RIGHT);
+        Button ok = new Button("OK");
+        Button cancel = new Button("Cancel");
+
+        ok.setOnAction(e -> {
+            String[] lines = ta.getText().split("\\r?\\n");
+            StringBuilder errors = new StringBuilder();
+            int applied = 0;
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (line.isEmpty())
+                    continue;
+                try {
+                    String[] parts;
+                    if (line.contains(":"))
+                        parts = line.split(":", 2);
+                    else if (line.contains("="))
+                        parts = line.split("=", 2);
+                    else
+                        parts = line.split("\\s+", 2);
+
+                    if (parts.length < 2)
+                        throw new IllegalArgumentException("Bad format");
+                    String a = parts[0].trim();
+                    String v = parts[1].trim();
+                    int addr;
+                    if (a.startsWith("0x") || a.startsWith("0X")) {
+                        addr = Integer.parseInt(a.substring(2), 16);
+                    } else {
+                        addr = Integer.parseInt(a);
+                    }
+                    double val = Double.parseDouble(v);
+                    engine.getMemory().initialize(addr, val);
+                    applied++;
+                } catch (Exception ex) {
+                    errors.append("Line ").append(i + 1).append(": ").append(ex.getMessage()).append("\n");
+                }
+            }
+
+            if (errors.length() > 0) {
+                showAlert("Memory Init Errors", "Some lines failed:\n" + errors.toString());
+            }
+            if (applied > 0) {
+                updateCacheTable();
+            }
+            dialog.close();
+        });
+
+        cancel.setOnAction(e -> dialog.close());
+
+        buttons.getChildren().addAll(ok, cancel);
+
+        box.getChildren().addAll(info, ta, buttons);
+
+        Scene scene = new Scene(box, 450, 1000);
+        dialog.setScene(scene);
+        dialog.showAndWait();
+    }
+
     private void showAboutDialog() {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.setTitle("About");
         alert.setHeaderText("Tomasulo Algorithm Simulator");
         alert.setContentText("A cycle-by-cycle simulator for the Tomasulo algorithm.\n\n" +
                 "Supports:\n" +
-                "- FP operations (ADD.D, SUB.D, MUL.D, DIV.D)\n" +
-                "- Integer operations (ADDI, SUBI)\n" +
+                "- FP operations (ADD.D, ADD.S, SUB.S,SUB.D, MUL.S, MUL.D, DIV.S,DIV.D)\n" +
+                "- Integer operations (DADDI, DSUBI)\n" +
                 "- Memory operations (L.D, L.S, S.D, S.S, LW, SW)\n" +
                 "- Branch instructions (BEQ, BNE)\n" +
                 "- Configurable cache, latencies, and station sizes\n" +
@@ -711,10 +975,12 @@ public class TomasuloSimulator extends Application {
             this.name = rs.getName();
             this.busy = rs.isBusy() ? "Yes" : "No";
             this.op = rs.getOp() != null ? rs.getOp() : "";
+            // Display with 2 decimal places to show floating-point values
             this.vj = rs.isBusy() ? String.format("%.2f", rs.getVj()) : "";
             this.vk = rs.isBusy() ? String.format("%.2f", rs.getVk()) : "";
-            this.qj = rs.getQj() != null ? rs.getQj() : "";
-            this.qk = rs.getQk() != null ? rs.getQk() : "";
+            // Show "0" instead of empty string for Qj and Qk
+            this.qj = (rs.getQj() != null && !rs.getQj().isEmpty()) ? rs.getQj() : "0";
+            this.qk = (rs.getQk() != null && !rs.getQk().isEmpty()) ? rs.getQk() : "0";
             this.remaining = rs.isBusy() ? String.valueOf(rs.getRemainingCycles()) : "";
         }
 
@@ -757,9 +1023,11 @@ public class TomasuloSimulator extends Application {
         public LSBufferTableRow(LoadStoreBuffer buf) {
             this.name = buf.getName();
             this.busy = buf.isBusy() ? "Yes" : "No";
-            this.address = buf.isBusy() ? String.format("0x%X", buf.getAddress()) : "";
+            this.address = buf.isBusy() ? String.valueOf(buf.getAddress()) : "";
+            // Display with 2 decimal places to show floating-point values
             this.value = buf.isBusy() && !buf.isLoad() ? String.format("%.2f", buf.getValue()) : "";
-            this.q = buf.getQ() != null ? buf.getQ() : "";
+            // Show "0" instead of empty string for Q
+            this.q = (buf.getQ() != null && !buf.getQ().isEmpty()) ? buf.getQ() : "0";
             this.remaining = buf.isBusy() ? String.valueOf(buf.getRemainingCycles()) : "";
         }
 
@@ -793,8 +1061,25 @@ public class TomasuloSimulator extends Application {
 
         public RegisterTableRow(String name, double value, String status) {
             this.name = name;
-            this.value = String.format("%.2f", value);
-            this.status = status != null ? status : "";
+            // Display floating-point values intelligently
+            // For integer registers (R*): show as integer if no fractional part
+            // For float registers (F*): show in scientific notation if large, else with
+            // decimals
+            if (this.name != null && this.name.startsWith("R")) {
+                // Integer register - show as integer
+                this.value = String.format("%.0f", value);
+            } else {
+                // Float register - show with appropriate precision
+                if (Math.abs(value) >= 1e6 || (Math.abs(value) < 1e-2 && value != 0)) {
+                    // Use scientific notation for very large or very small numbers
+                    this.value = String.format("%.6e", value);
+                } else {
+                    // Use decimal format for normal-sized numbers
+                    this.value = String.format("%.6f", value);
+                }
+            }
+            // Show "0" instead of empty string for status (Qi)
+            this.status = (status != null && !status.isEmpty()) ? status : "0";
         }
 
         public String getName() {
@@ -811,18 +1096,41 @@ public class TomasuloSimulator extends Application {
     }
 
     public static class InstructionTableRow {
-        private String instruction, issue, execStart, execEnd, write;
+        private String instruction, issue, execStart, execEnd, write, iteration;
+        private boolean separator = false;
 
+        // Regular row for an issued instruction instance
         public InstructionTableRow(Instruction inst) {
             this.instruction = inst.toString();
             this.issue = inst.getIssueTime() >= 0 ? String.valueOf(inst.getIssueTime()) : "";
             this.execStart = inst.getExecStartTime() >= 0 ? String.valueOf(inst.getExecStartTime()) : "";
             this.execEnd = inst.getExecEndTime() >= 0 ? String.valueOf(inst.getExecEndTime()) : "";
             this.write = inst.getWriteTime() >= 0 ? String.valueOf(inst.getWriteTime()) : "";
+            this.iteration = inst.getIteration() > 0 ? String.valueOf(inst.getIteration()) : "";
+            this.separator = false;
+        }
+
+        // Separator row (visual grouping for iterations)
+        public InstructionTableRow(String separatorLabel) {
+            this.instruction = separatorLabel;
+            this.issue = "";
+            this.execStart = "";
+            this.execEnd = "";
+            this.write = "";
+            this.iteration = "";
+            this.separator = true;
+        }
+
+        public boolean isSeparator() {
+            return separator;
         }
 
         public String getInstruction() {
             return instruction;
+        }
+
+        public String getIteration() {
+            return iteration;
         }
 
         public String getIssue() {
@@ -843,19 +1151,34 @@ public class TomasuloSimulator extends Application {
     }
 
     public static class CacheTableRow {
-        private String index, status;
+        private String index, valid, tag, address, data;
 
-        public CacheTableRow(int index, String status) {
+        public CacheTableRow(int index, String valid, String tag, String address, String data) {
             this.index = String.valueOf(index);
-            this.status = status;
+            this.valid = valid;
+            this.tag = tag;
+            this.address = address;
+            this.data = data;
         }
 
         public String getIndex() {
             return index;
         }
 
-        public String getStatus() {
-            return status;
+        public String getValid() {
+            return valid;
+        }
+
+        public String getTag() {
+            return tag;
+        }
+
+        public String getAddress() {
+            return address;
+        }
+
+        public String getData() {
+            return data;
         }
     }
 }
